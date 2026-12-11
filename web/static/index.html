@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Chain-Reaction Overload — Mobile & Web</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --panel: #0f1522;
+      --card: #161e2e;
+      --border: #2c3a54;
+      --p1: #f43f5e;
+      --p2: #38bdf8;
+      --gold: #fbbf24;
+      --green: #34d399;
+      --purple: #a78bfa;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 12px;
+    }
+    .app {
+      width: 100%;
+      max-width: 1040px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .app { grid-template-columns: 1fr; max-width: 560px; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .board-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    canvas {
+      width: 100%;
+      max-width: 560px;
+      aspect-ratio: 1 / 1;
+      border-radius: 14px;
+      background: #111827;
+      touch-action: manipulation;
+      cursor: pointer;
+      display: block;
+    }
+    .sidebar { display: flex; flex-direction: column; gap: 10px; }
+    h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0.4px; }
+    .sub { color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
+    .status-pill {
+      text-align: center;
+      padding: 9px 10px;
+      border-radius: 10px;
+      border: 2px solid var(--border);
+      background: var(--panel);
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    button {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #3c4c68;
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-weight: 600;
+      font-size: 0.84rem;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover:not(:disabled) { background: #2d3c56; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.active { background: #2563eb; border-color: #93c5fd; }
+    button.primary { background: #0f766e; border-color: #34d399; }
+    button.danger { background: #9f1239; border-color: #fda4af; }
+    input, select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 0.9rem;
+      width: 100%;
+    }
+    .code-box {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: var(--panel);
+      border: 1px dashed var(--green);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: Consolas, monospace;
+      font-size: 0.95rem;
+    }
+    .bar {
+      height: 10px;
+      border-radius: 99px;
+      background: #242e42;
+      overflow: hidden;
+      display: flex;
+      margin: 6px 0;
+    }
+    .bar-p1 { background: var(--p1); height: 100%; transition: width 0.25s; }
+    .bar-p2 { background: var(--p2); height: 100%; transition: width 0.25s; }
+    .mono { font-family: Consolas, monospace; font-size: 0.78rem; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-family: Consolas, monospace; font-size: 0.74rem; margin-top: 6px; }
+    th, td { padding: 4px 3px; text-align: right; border-bottom: 1px solid #243047; }
+    th:first-child, td:first-child { text-align: left; }
+    .badge { color: var(--green); font-weight: 700; font-size: 0.78rem; margin-top: 6px; }
+    .hidden { display: none !important; }
+    .label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin-bottom: 6px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Left: Interactive Board -->
+    <div class="board-wrap">
+      <div class="status-pill" id="statusPill" style="width:100%; max-width:560px;">
+        Choose a mode or join a room to play
+      </div>
+      <canvas id="boardCanvas"></canvas>
+      <div class="mono" id="waveLabel" style="min-height:18px; color:var(--gold);"></div>
+    </div>
+
+    <!-- Right: Lobby, Telemetry & AI Benchmark -->
+    <div class="sidebar">
+      <div class="card">
+        <h1>CHAIN-REACTION OVERLOAD</h1>
+        <div class="sub" id="lanHint">Cross-Device Web & Mobile Client</div>
+      </div>
+
+      <!-- Lobby Card -->
+      <div class="card" id="lobbyCard">
+        <div class="label">Start New Match</div>
+        <div class="grid2" style="margin-bottom:8px;">
+          <select id="sizeSelect">
+            <option value="6" selected>Board 6x6</option>
+            <option value="5">Board 5x5</option>
+          </select>
+          <select id="algoSelectLobby">
+            <option value="ab" selected>Alpha-Beta (d=3)</option>
+            <option value="beam">Beam+AB (d=4)</option>
+            <option value="minimax">Minimax (d=2)</option>
+            <option value="greedy">Greedy (1-ply)</option>
+          </select>
+        </div>
+        <div class="grid3" style="margin-bottom:10px;">
+          <button class="primary" onclick="createAndJoin('online')">2P Room</button>
+          <button onclick="createAndJoin('pve')">vs AI</button>
+          <button onclick="createAndJoin('local')">Local 2P</button>
+        </div>
+
+        <div class="label">Join Friend's Room (Mobile / PC)</div>
+        <div class="row" style="flex-wrap:nowrap;">
+          <input id="joinCodeInput" maxlength="6" placeholder="Code e.g. K4M9" style="text-transform:uppercase;" />
+          <button class="active" style="white-space:nowrap;" onclick="joinByCode()">Join</button>
+        </div>
+        <div class="mono" id="lobbyError" style="color:var(--p1); margin-top:6px;"></div>
+      </div>
+
+      <!-- Active Session Card -->
+      <div class="card hidden" id="sessionCard">
+        <div class="code-box" style="margin-bottom:8px;">
+          <span>ROOM: <strong id="roomCodeText" style="color:var(--green);">----</strong></span>
+          <span id="roleBadge" style="font-weight:700;">Red</span>
+        </div>
+        <div class="grid2" style="margin-bottom:8px;">
+          <button onclick="copyShareLink()">Copy Invite Link</button>
+          <button onclick="sendReset()">Rematch</button>
+        </div>
+        <div id="pveAlgoRow" class="hidden" style="margin-bottom:8px;">
+          <div class="label">AI Algorithm</div>
+          <div class="grid2">
+            <button data-algo="greedy" onclick="changeAlgo('greedy')">Greedy</button>
+            <button data-algo="minimax" onclick="changeAlgo('minimax')">Minimax</button>
+            <button data-algo="ab" onclick="changeAlgo('ab')">Alpha-Beta</button>
+            <button data-algo="beam" onclick="changeAlgo('beam')">Beam+AB</button>
+          </div>
+        </div>
+        <button class="danger" style="width:100%;" onclick="leaveRoom()">Leave Match</button>
+      </div>
+
+      <!-- Live Score & BFS Heuristic -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between; font-weight:700; font-size:0.86rem;">
+          <span style="color:var(--p1);">Red: <span id="p1Orbs">0</span></span>
+          <span style="color:var(--p2);">Blue: <span id="p2Orbs">0</span></span>
+        </div>
+        <div class="bar">
+          <div class="bar-p1" id="barP1" style="width:50%;"></div>
+          <div class="bar-p2" id="barP2" style="width:50%;"></div>
+        </div>
+        <div class="mono" id="bfsLine">BFS Critical Clusters: R:0 | B:0</div>
+        <div class="mono" id="hLine" style="color:var(--purple); font-weight:700; margin-top:2px;">Heuristic h(s): +0.00</div>
+        <div class="mono" id="lastAiLine" style="margin-top:6px; color:var(--gold);"></div>
+      </div>
+
+      <!-- Live AI Compare Card -->
+      <div class="card">
+        <div class="row" style="justify-content:space-between; margin-bottom:4px;">
+          <div class="label" style="margin:0; color:var(--green);">Live Algorithm Compare</div>
+          <button id="compareBtn" onclick="requestCompare()" disabled style="padding:5px 10px; font-size:0.76rem;">Compare Now</button>
+        </div>
+        <div id="benchContent" class="mono">Start a match and tap "Compare Now" to benchmark Minimax vs Alpha-Beta vs Beam+AB.</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const EMPTY = 0, P1 = 1, P2 = 2;
+const P1_COLOR = "#f43f5e", P1_CORE = "#ffc4ce", P1_GRID = "#882438";
+const P2_COLOR = "#38bdf8", P2_CORE = "#ccf2ff", P2_GRID = "#1e668a";
+
+const canvas = document.getElementById("boardCanvas");
+const ctx = canvas.getContext("2d");
+
+let ws = null;
+let myPlayer = null;
+let roomCode = null;
+let roomMode = "online";
+let boardReady = false;
+let currentState = {
+  rows: 6, cols: 6,
+  owners: new Array(36).fill(0),
+  counts: new Array(36).fill(0),
+  current_player: 1, turn_count: 0
+};
+let lastMove = null;
+let winner = null;
+
+// Wave-by-wave explosion animation state
+let anim = { active: false, frames: [], wave: 1, elapsed: 0, waveDuration: 0.22 };
+
+function criticalMass(rows, cols, r, c) {
+  let n = 0;
+  if (r > 0) n++;
+  if (r + 1 < rows) n++;
+  if (c > 0) n++;
+  if (c + 1 < cols) n++;
+  return n;
+}
+
+function getNeighbors(rows, cols, r, c) {
+  const out = [];
+  if (r > 0) out.push([r - 1, c]);
+  if (r + 1 < rows) out.push([r + 1, c]);
+  if (c > 0) out.push([r, c - 1]);
+  if (c + 1 < cols) out.push([r, c + 1]);
+  return out;
+}
+
+function playerColor(p) { return p === P1 ? P1_COLOR : P2_COLOR; }
+function playerCore(p) { return p === P1 ? P1_CORE : P2_CORE; }
+function playerGrid(p) { return p === P1 ? P1_GRID : P2_GRID; }
+
+// Load LAN IP hint & auto-join if ?room=XXXX is in the URL
+fetch("/api/info").then(r => r.json()).then(d => {
+  const port = location.port ? `:${location.port}` : "";
+  document.getElementById("lanHint").textContent = `LAN URL: http://${d.lan_ip}${port}`;
+}).catch(() => {});
+
+const urlRoom = new URLSearchParams(location.search).get("room");
+if (urlRoom) {
+  document.getElementById("joinCodeInput").value = urlRoom.toUpperCase();
+  window.addEventListener("load", () => joinByCode());
+}
+
+async function createAndJoin(mode) {
+  document.getElementById("lobbyError").textContent = "";
+  const board_size = parseInt(document.getElementById("sizeSelect").value, 10);
+  const algo_key = document.getElementById("algoSelectLobby").value;
+  try {
+    const res = await fetch("/api/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, board_size, algo_key })
+    });
+    const data = await res.json();
+    connectSocket(data.room_code);
+  } catch (e) {
+    document.getElementById("lobbyError").textContent = "Server connection failed.";
+  }
+}
+
+async function joinByCode() {
+  const code = document.getElementById("joinCodeInput").value.trim().toUpperCase();
+  if (!code) return;
+  document.getElementById("lobbyError").textContent = "";
+  try {
+    const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+    if (!res.ok) {
+      document.getElementById("lobbyError").textContent = `Room '${code}' not found.`;
+      return;
+    }
+    connectSocket(code);
+  } catch (e) {
+    document.getElementById("lobbyError").textContent = "Could not reach server.";
+  }
+}
+
+function connectSocket(code) {
+  if (ws) { ws.close(); ws = null; }
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(code)}`);
+
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "welcome") {
+      roomCode = msg.room_code;
+      myPlayer = msg.player;
+      roomMode = msg.mode;
+      document.getElementById("lobbyCard").classList.add("hidden");
+      document.getElementById("sessionCard").classList.remove("hidden");
+      document.getElementById("roomCodeText").textContent = roomCode;
+      const roleEl = document.getElementById("roleBadge");
+      roleEl.textContent = roomMode === "local" ? "Both Players" : (myPlayer === P1 ? "You: Red" : "You: Blue");
+      roleEl.style.color = myPlayer === P1 ? P1_COLOR : P2_COLOR;
+      document.getElementById("pveAlgoRow").classList.toggle("hidden", roomMode !== "pve");
+      history.replaceState(null, "", `?room=${roomCode}`);
+    } else if (msg.type === "state_update") {
+      applyServerUpdate(msg);
+    } else if (msg.type === "benchmark_result") {
+      renderBenchmark(msg.results, msg.saved_pct);
+    } else if (msg.type === "error") {
+      document.getElementById("lobbyError").textContent = msg.message;
+      setStatus(msg.message, P1_COLOR);
+    }
+  };
+
+  ws.onclose = () => {
+    boardReady = false;
+    document.getElementById("compareBtn").disabled = true;
+  };
+}
+
+function applyServerUpdate(msg) {
+  boardReady = Boolean(msg.ready);
+  winner = msg.winner;
+  lastMove = msg.last_move;
+  currentState = msg.state;
+
+  // Trigger wave-by-wave explosion animation if explosion occurred
+  if (msg.frames && msg.frames.length > 1) {
+    anim.active = true;
+    anim.frames = msg.frames;
+    anim.wave = 1;
+    anim.elapsed = 0;
+  } else {
+    anim.active = false;
+    document.getElementById("waveLabel").textContent = "";
+  }
+
+  // Status pill
+  let statusText = msg.status;
+  let borderCol = playerColor(currentState.current_player);
+  if (winner !== null) {
+    borderCol = playerColor(winner);
+  } else if (roomMode === "online" && boardReady) {
+    const myTurn = currentState.current_player === myPlayer;
+    statusText = myTurn ? `YOUR TURN (${myPlayer === P1 ? "Red" : "Blue"})` : `Waiting for opponent...`;
+    borderCol = myTurn ? "#34d399" : "#fbbf24";
+  } else if (msg.ai_thinking) {
+    borderCol = "#fbbf24";
+  }
+  setStatus(statusText, borderCol);
+
+  // Highlight active AI button
+  document.querySelectorAll("[data-algo]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.algo === msg.algo_key);
+  });
+
+  // Telemetry & BFS stats
+  const t = msg.telemetry;
+  document.getElementById("p1Orbs").textContent = t.p1_orbs;
+  document.getElementById("p2Orbs").textContent = t.p2_orbs;
+  const total = Math.max(1, t.p1_orbs + t.p2_orbs);
+  const p1Pct = t.p1_orbs + t.p2_orbs === 0 ? 50 : (t.p1_orbs / total) * 100;
+  document.getElementById("barP1").style.width = `${p1Pct}%`;
+  document.getElementById("barP2").style.width = `${100 - p1Pct}%`;
+  document.getElementById("bfsLine").textContent = `BFS Critical Clusters -> R:${t.p1_clusters}  B:${t.p2_clusters}`;
+  document.getElementById("hLine").textContent = `Heuristic h(s) [R+/B-]: ${t.h_val >= 0 ? "+" : ""}${t.h_val.toFixed(2)}`;
+
+  const aiEl = document.getElementById("lastAiLine");
+  if (t.last_ai) {
+    aiEl.textContent = `AI: ${t.last_ai.algorithm} | ${t.last_ai.nodes_expanded} nodes | ${t.last_ai.cutoffs} cuts | ${t.last_ai.elapsed_ms} ms`;
+  } else {
+    aiEl.textContent = "";
+  }
+
+  document.getElementById("compareBtn").disabled = winner !== null || !ws;
+}
+
+function setStatus(text, borderColor) {
+  const pill = document.getElementById("statusPill");
+  pill.textContent = text;
+  pill.style.borderColor = borderColor;
+}
+
+function sendReset() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "reset" }));
+    document.getElementById("benchContent").textContent = "Match reset. Tap 'Compare Now' to benchmark.";
+  }
+}
+
+function changeAlgo(algo_key) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "set_algo", algo_key }));
+  }
+}
+
+function requestCompare() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  document.getElementById("compareBtn").disabled = true;
+  document.getElementById("benchContent").textContent = "Benchmarking on current board...";
+  ws.send(JSON.stringify({ type: "compare" }));
+}
+
+function renderBenchmark(results, savedPct) {
+  document.getElementById("compareBtn").disabled = winner !== null;
+  let html = `<table><tr><th>Algorithm</th><th>Nodes</th><th>Cuts</th><th>ms</th></tr>`;
+  for (const r of results) {
+    html += `<tr><td>${r.algorithm}</td><td>${r.nodes_expanded}</td><td>${r.cutoffs}</td><td>${r.elapsed_ms}</td></tr>`;
+  }
+  html += `</table><div class="badge">Alpha-Beta pruned ${savedPct}% of Minimax nodes!</div>`;
+  document.getElementById("benchContent").innerHTML = html;
+}
+
+function copyShareLink() {
+  const link = `${location.origin}/?room=${roomCode}`;
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(link).then(() => setStatus("Invite link copied!", "#34d399"));
+  } else {
+    prompt("Share this link with your friend:", link);
+  }
+}
+
+function leaveRoom() {
+  if (ws) { ws.close(); ws = null; }
+  roomCode = null;
+  myPlayer = null;
+  boardReady = false;
+  document.getElementById("sessionCard").classList.add("hidden");
+  document.getElementById("lobbyCard").classList.remove("hidden");
+  history.replaceState(null, "", "/");
+  setStatus("Choose a mode or join a room to play", "#2c3a54");
+}
+
+// Handle tap / mouse click on canvas
+canvas.addEventListener("pointerdown", (ev) => {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !boardReady || anim.active || winner !== null) return;
+  if (roomMode === "online" && currentState.current_player !== myPlayer) return;
+  if (roomMode === "pve" && currentState.current_player !== P1) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const x = ev.clientX - rect.left;
+  const y = ev.clientY - rect.top;
+  const col = Math.floor((x / rect.width) * currentState.cols);
+  const row = Math.floor((y / rect.height) * currentState.rows);
+  if (row >= 0 && row < currentState.rows && col >= 0 && col < currentState.cols) {
+    ws.send(JSON.stringify({ type: "move", row, col }));
+  }
+});
+
+// High-DPI responsive canvas drawing loop (60 FPS)
+function drawOrb(x, y, r, player) {
+  const col = playerColor(player);
+  const core = playerCore(player);
+  ctx.save();
+  ctx.shadowColor = col;
+  ctx.shadowBlur = r * 1.3;
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(x - r * 0.28, y - r * 0.28, Math.max(2, r * 0.34), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+let lastTs = performance.now();
+function render(now) {
+  const dt = Math.min(0.05, (now - lastTs) / 1000);
+  lastTs = now;
+  const tSec = now / 1000;
+
+  // Resize backing store cleanly for mobile Retina/DPI screens
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssSize = Math.floor(canvas.clientWidth);
+  if (cssSize > 0 && canvas.width !== Math.floor(cssSize * dpr)) {
+    canvas.width = Math.floor(cssSize * dpr);
+    canvas.height = Math.floor(cssSize * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const W = cssSize || 400;
+  const rows = currentState.rows;
+  const cols = currentState.cols;
+  const pad = 10;
+  const cellSize = (W - pad * 2) / cols;
+
+  // Advance explosion wave animation
+  let owners = currentState.owners;
+  let counts = currentState.counts;
+  let activePlayer = currentState.current_player;
+  let flyingPairs = [];
+  let waveProgress = 0;
+
+  if (anim.active) {
+    const totalWaves = anim.frames.length - 1;
+    const effDur = Math.max(0.11, anim.waveDuration - Math.max(0, totalWaves - 4) * 0.012);
+    anim.elapsed += dt;
+    while (anim.elapsed >= effDur) {
+      anim.elapsed -= effDur;
+      anim.wave++;
+      if (anim.wave >= anim.frames.length) {
+        anim.active = false;
+        document.getElementById("waveLabel").textContent = "";
+        break;
+      }
+    }
+    if (anim.active) {
+      const prev = anim.frames[anim.wave - 1];
+      const curr = anim.frames[anim.wave];
+      owners = prev.owners.slice();
+      counts = prev.counts.slice();
+      activePlayer = curr.active_player;
+      waveProgress = Math.min(1, anim.elapsed / effDur);
+      for (const [r, c] of curr.exploding_cells) {
+        const idx = r * cols + c;
+        counts[idx] = Math.max(0, counts[idx] - criticalMass(rows, cols, r, c));
+        if (counts[idx] === 0) owners[idx] = EMPTY;
+        for (const [nr, nc] of getNeighbors(rows, cols, r, c)) {
+          flyingPairs.push([r, c, nr, nc]);
+        }
+      }
+      document.getElementById("waveLabel").textContent = `CHAIN REACTION — WAVE ${anim.wave}/${totalWaves}`;
+    }
+  }
+
+  // Board background & neon turn border
+  ctx.fillStyle = "#111827";
+  ctx.fillRect(0, 0, W, W);
+  ctx.strokeStyle = playerColor(activePlayer);
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, W - 4, W - 4);
+
+  const orbR = Math.max(7, cellSize * 0.16);
+  const gridCol = playerGrid(activePlayer);
+
+  // Cells & stationary/jittering atoms
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const idx = r * cols + c;
+      const x = pad + c * cellSize;
+      const y = pad + r * cellSize;
+      const cx = x + cellSize / 2;
+      const cy = y + cellSize / 2;
+
+      ctx.fillStyle = "#161f30";
+      ctx.fillRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
+      ctx.strokeStyle = (lastMove && !anim.active && lastMove[0] === r && lastMove[1] === c) ? "#facc15" : gridCol;
+      ctx.lineWidth = (lastMove && !anim.active && lastMove[0] === r && lastMove[1] === c) ? 2 : 1;
+      ctx.strokeRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
+
+      const owner = owners[idx];
+      const count = counts[idx];
+      if (owner === EMPTY || count <= 0) continue;
+
+      const cm = criticalMass(rows, cols, r, c);
+      const isCrit = count >= cm - 1;
+      let jx = 0, jy = 0;
+
+      if (isCrit) {
+        const pulse = 0.5 + 0.5 * Math.sin(tSec * 7.5 + idx);
+        ctx.strokeStyle = playerGrid(owner);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, cellSize * (0.34 + 0.04 * pulse), 0, Math.PI * 2);
+        ctx.stroke();
+        jx = Math.sin(tSec * 32 + idx * 1.7) * 2.2;
+        jy = Math.cos(tSec * 29 + idx * 2.3) * 2.2;
+      }
+
+      const spin = (isCrit ? 3.2 : 1.4) * tSec + idx * 0.9;
+      if (count === 1) {
+        drawOrb(cx + jx, cy + jy, orbR, owner);
+      } else {
+        const n = Math.min(count, 4);
+        const orbitR = cellSize * (n === 2 ? 0.16 : 0.19);
+        for (let k = 0; k < n; k++) {
+          const ang = spin + (Math.PI * 2 * k) / n;
+          drawOrb(cx + Math.cos(ang) * orbitR + jx, cy + Math.sin(ang) * orbitR + jy, orbR, owner);
+        }
+      }
+    }
+  }
+
+  // Flying orbs during active explosion wave
+  if (anim.active) {
+    const eased = 1 - (1 - waveProgress) * (1 - waveProgress);
+    for (const [sr, sc, dr, dc] of flyingPairs) {
+      const sx = pad + (sc + 0.5) * cellSize;
+      const sy = pad + (sr + 0.5) * cellSize;
+      const dx = pad + (dc + 0.5) * cellSize;
+      const dy = pad + (dr + 0.5) * cellSize;
+      drawOrb(sx + (dx - sx) * eased, sy + (dy - sy) * eased, orbR, activePlayer);
+    }
+  }
+
+  requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
