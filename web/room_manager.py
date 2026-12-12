@@ -1,9 +1,11 @@
-"""Room, match state, and background AI manager for the FastAPI WebSocket layer."""
+"""Room, match state, background AI, and server-side admin cascade manager."""
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+import hmac
+import os
 import random
 from typing import Any, Optional
 
@@ -15,13 +17,133 @@ from ai.beam_alphabeta_agent import BeamAlphaBetaAgent
 from ai.greedy_agent import GreedyAgent
 from ai.metrics import SearchMetrics
 from ai.minimax_agent import MinimaxAgent
-from config import PLAYER_1, PLAYER_2, PLAYER_NAMES
+from config import EMPTY, PLAYER_1, PLAYER_2, PLAYER_NAMES
 from domain.heuristics import CriticalClusterBFSHeuristic, find_critical_clusters_bfs
-from domain.rules import ExplosionFrame, apply_move
+from domain.rules import ExplosionFrame, apply_move, get_topology
 from domain.state import ChainReactionState
 from network.protocol import state_to_dict
 
 ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def get_admin_secret() -> str:
+    """Reads the secret admin passcode from environment variables (never hardcoded)."""
+    return os.getenv("ADMIN_SECRET", "").strip()
+
+
+def apply_overload_cascade(
+    state: ChainReactionState,
+    row: int,
+    col: int,
+) -> tuple[ChainReactionState, list[ExplosionFrame]]:
+    """
+    Triggers an unstoppable multi-wave chain reaction starting from `(row, col)`
+    that fans outward chaotically until every opponent orb is captured.
+    """
+    rows, cols = state.rows, state.cols
+    size = rows * cols
+    player = state.current_player
+    opponent = state.opponent
+    next_turn = state.turn_count + 1
+
+    neighbors, critical_masses = get_topology(rows, cols)
+    owners = list(state.owners)
+    counts = list(state.counts)
+    frames: list[ExplosionFrame] = []
+
+    target_idx = row * cols + col
+    owners[target_idx] = player
+    # Prime the played cell to critical mass so wave 1 detonates immediately
+    counts[target_idx] = max(counts[target_idx] + 1, critical_masses[target_idx])
+
+    frames.append(
+        ExplosionFrame(
+            wave_index=0,
+            exploding_cells=(),
+            owners=tuple(owners),
+            counts=tuple(counts),
+            active_player=player,
+        )
+    )
+
+    for wave in range(1, 40):
+        exploding = [i for i in range(size) if counts[i] >= critical_masses[i]]
+        if not exploding:
+            break
+
+        newly_hit: set[int] = set()
+        for idx in exploding:
+            counts[idx] -= critical_masses[idx]
+            for nb in neighbors[idx]:
+                counts[nb] += 1
+                owners[nb] = player
+                newly_hit.add(nb)
+
+        for idx in exploding:
+            if counts[idx] == 0:
+                owners[idx] = EMPTY
+
+        # Stop cleanly as soon as the final enemy orb is converted
+        if next_turn >= 2 and opponent not in owners:
+            frames.append(
+                ExplosionFrame(
+                    wave_index=wave,
+                    exploding_cells=tuple((i // cols, i % cols) for i in exploding),
+                    owners=tuple(owners),
+                    counts=tuple(counts),
+                    active_player=player,
+                )
+            )
+            break
+
+        # Propagate the overload shockwave strictly closer to remaining enemy cells
+        enemy_coords = [(i // cols, i % cols) for i in range(size) if owners[i] == opponent]
+        if enemy_coords:
+            def dist_to_enemy(cell_idx: int) -> int:
+                cr, cc = cell_idx // cols, cell_idx % cols
+                return min(abs(cr - er) + abs(cc - ec) for er, ec in enemy_coords)
+
+            player_cells = [i for i in range(size) if owners[i] == player]
+            if player_cells:
+                global_min = min(dist_to_enemy(i) for i in player_cells)
+                closest_hit = [
+                    i for i in newly_hit
+                    if owners[i] == player and dist_to_enemy(i) == global_min
+                ]
+                if closest_hit:
+                    extra_hit = [
+                        i for i in newly_hit
+                        if owners[i] == player and dist_to_enemy(i) == global_min + 1
+                    ]
+                    surge_targets = (closest_hit + extra_hit)[:6]
+                else:
+                    surge_targets = [
+                        i for i in player_cells if dist_to_enemy(i) == global_min
+                    ][:6]
+
+                for s_idx in surge_targets:
+                    counts[s_idx] = max(counts[s_idx], critical_masses[s_idx])
+
+        frames.append(
+            ExplosionFrame(
+                wave_index=wave,
+                exploding_cells=tuple((i // cols, i % cols) for i in exploding),
+                owners=tuple(owners),
+                counts=tuple(counts),
+                active_player=player,
+            )
+        )
+
+    next_player = PLAYER_2 if player == PLAYER_1 else PLAYER_1
+    next_state = ChainReactionState(
+        rows=rows,
+        cols=cols,
+        owners=tuple(owners),
+        counts=tuple(counts),
+        current_player=next_player,
+        turn_count=next_turn,
+    )
+    return next_state, frames
 
 
 def serialize_frames(frames: list[ExplosionFrame]) -> list[dict[str, Any]]:
@@ -59,6 +181,8 @@ class GameRoom:
     state: ChainReactionState = field(init=False)
     heuristic: CriticalClusterBFSHeuristic = field(default_factory=CriticalClusterBFSHeuristic)
     players: dict[int, WebSocket] = field(default_factory=dict)
+    admin_players: set[int] = field(default_factory=set)
+    armed_admins: set[int] = field(default_factory=set)
     last_move: Optional[tuple[int, int]] = None
     last_metrics: Optional[SearchMetrics] = None
     match_gen: int = 0
@@ -126,7 +250,7 @@ class GameRoom:
 
 
 class RoomManager:
-    """Tracks active WebSocket rooms and handles moves, AI turns, and live benchmarks."""
+    """Tracks active WebSocket rooms and handles moves, AI turns, admin auth, and benchmarks."""
 
     def __init__(self) -> None:
         self._rooms: dict[str, GameRoom] = {}
@@ -159,6 +283,8 @@ class RoomManager:
                 dead.append(player_id)
         for pid in dead:
             room.players.pop(pid, None)
+            room.admin_players.discard(pid)
+            room.armed_admins.discard(pid)
 
     async def attach_player(self, room: GameRoom, ws: WebSocket) -> Optional[int]:
         async with room.lock:
@@ -192,6 +318,8 @@ class RoomManager:
         async with room.lock:
             if room.players.get(player_id) is ws:
                 del room.players[player_id]
+            room.admin_players.discard(player_id)
+            room.armed_admins.discard(player_id)
             if not room.players:
                 self._rooms.pop(room.code, None)
                 return
@@ -203,11 +331,54 @@ class RoomManager:
                 ),
             )
 
+    async def handle_admin_auth(
+        self,
+        room: GameRoom,
+        player_id: int,
+        ws: WebSocket,
+        provided_secret: str,
+    ) -> None:
+        expected = get_admin_secret()
+        ok = bool(expected) and hmac.compare_digest(provided_secret.strip(), expected)
+        async with room.lock:
+            if ok:
+                room.admin_players.add(player_id)
+            armed = player_id in room.armed_admins
+        try:
+            await ws.send_json(
+                {"type": "admin_status", "authenticated": ok, "armed": armed}
+            )
+        except Exception:
+            pass
+
+    async def handle_admin_toggle_arm(
+        self,
+        room: GameRoom,
+        player_id: int,
+        ws: WebSocket,
+    ) -> None:
+        async with room.lock:
+            if player_id not in room.admin_players:
+                return
+            if player_id in room.armed_admins:
+                room.armed_admins.remove(player_id)
+                armed = False
+            else:
+                room.armed_admins.add(player_id)
+                armed = True
+        try:
+            await ws.send_json(
+                {"type": "admin_status", "authenticated": True, "armed": armed}
+            )
+        except Exception:
+            pass
+
     async def handle_move(self, room: GameRoom, player_id: int, row: int, col: int) -> None:
         trigger_ai = False
         ai_gen = 0
         ai_state: Optional[ChainReactionState] = None
         ai_algo = room.algo_key
+        disarmed_ws: Optional[WebSocket] = None
 
         async with room.lock:
             if not room.is_ready() or room.ai_thinking or room.state.is_terminal():
@@ -225,7 +396,20 @@ class RoomManager:
                     await ws.send_json({"type": "error", "message": "Illegal cell."})
                 return
 
-            next_state, frames = apply_move(room.state, row, col, record_frames=True)
+            # Fire Overload Cascade if this player is an armed admin and opponent has orbs
+            use_cascade = (
+                player_id in room.armed_admins
+                and room.state.turn_count >= 1
+                and room.state.opponent in room.state.owners
+            )
+
+            if use_cascade:
+                room.armed_admins.discard(player_id)
+                disarmed_ws = room.players.get(player_id)
+                next_state, frames = apply_overload_cascade(room.state, row, col)
+            else:
+                next_state, frames = apply_move(room.state, row, col, record_frames=True)
+
             room.state = next_state
             room.last_move = (row, col)
 
@@ -238,6 +422,14 @@ class RoomManager:
 
             await self.broadcast(room, room.build_state_payload(frames=frames))
 
+        if disarmed_ws is not None:
+            try:
+                await disarmed_ws.send_json(
+                    {"type": "admin_status", "authenticated": True, "armed": False}
+                )
+            except Exception:
+                pass
+
         if trigger_ai and ai_state is not None:
             asyncio.create_task(self._run_ai_turn(room, ai_gen, ai_state, ai_algo))
 
@@ -248,7 +440,6 @@ class RoomManager:
         state_snapshot: ChainReactionState,
         algo_key: str,
     ) -> None:
-        # Brief pause so the human player sees their move/explosion before AI replies
         await asyncio.sleep(0.28)
         agent = room.build_agent(algo_key)
         metrics: SearchMetrics = await asyncio.to_thread(agent.choose_move, state_snapshot)
@@ -269,18 +460,29 @@ class RoomManager:
                 await self.broadcast(room, room.build_state_payload())
 
     async def handle_reset(self, room: GameRoom, player_id: int) -> None:
+        notify_admins: list[WebSocket] = []
         async with room.lock:
             room.match_gen += 1
             room.ai_thinking = False
+            room.armed_admins.clear()
             room.state = ChainReactionState.initial(room.board_size, room.board_size)
             room.last_move = None
             room.last_metrics = None
+            for pid in room.admin_players:
+                ws = room.players.get(pid)
+                if ws is not None:
+                    notify_admins.append(ws)
             await self.broadcast(
                 room,
                 room.build_state_payload(
                     status=f"{PLAYER_NAMES[player_id]} started a new match!"
                 ),
             )
+        for ws in notify_admins:
+            try:
+                await ws.send_json({"type": "admin_status", "authenticated": True, "armed": False})
+            except Exception:
+                pass
 
     async def handle_set_algo(self, room: GameRoom, algo_key: str) -> None:
         if algo_key not in ("greedy", "minimax", "ab", "beam"):

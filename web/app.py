@@ -14,7 +14,7 @@ from web.room_manager import RoomManager
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
-app = FastAPI(title="Chain-Reaction Overload Web", version="1.0.0")
+app = FastAPI(title="Chain-Reaction Overload Web", version="1.1.0")
 manager = RoomManager()
 
 
@@ -26,6 +26,11 @@ class CreateRoomRequest(BaseModel):
 
 @app.get("/")
 async def serve_index() -> FileResponse:
+    if not STATIC_INDEX.is_file():
+        raise HTTPException(
+            status_code=500,
+            detail=f"Missing static frontend file: {STATIC_INDEX}",
+        )
     return FileResponse(STATIC_INDEX)
 
 
@@ -90,6 +95,10 @@ async def websocket_room(ws: WebSocket, code: str) -> None:
                 await manager.handle_set_algo(room, str(data.get("algo_key", "ab")))
             elif action == "compare":
                 await manager.handle_compare(room, ws)
+            elif action == "admin_auth":
+                await manager.handle_admin_auth(room, player_id, ws, str(data.get("secret", "")))
+            elif action == "admin_toggle_arm":
+                await manager.handle_admin_toggle_arm(room, player_id, ws)
     except WebSocketDisconnect:
         pass
     finally:
